@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "SAT Tecsup",
+    "slug": "sat-tecsup",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "supabaseUrl": "https://dvdtqqbbwqjazonjrvpn.supabase.co",
+      "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2ZHRxcWJid3FqYXpvbmpydnBuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg4NzE4MTYsImV4cCI6MjA5NDQ0NzgxNn0.nCn1DHz1LPBmjthGr__qGedvyOzLEhGvsgRQOEa3wCo",
+      "eas": {
+        "projectId": "b507e80a-2ebe-44c7-9740-8e89a617179b"
+      }
+    }
+  }
+}

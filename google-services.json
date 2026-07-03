@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "154302760827",
+    "project_id": "sat2026-51efa",
+    "storage_bucket": "sat2026-51efa.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:154302760827:android:9e55a9fc433a109bd31fde",
+        "android_client_info": {
+          "package_name": "com.sattecsup.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBdAvYrBeeTqq-s5ky169hIalpRqnVZHkU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
