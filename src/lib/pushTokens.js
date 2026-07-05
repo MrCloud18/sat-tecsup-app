@@ -1,5 +1,6 @@
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
+import Constants from 'expo-constants';
 
 import { Platform } from 'react-native';
 
@@ -23,6 +24,10 @@ async function ensureAndroidNotificationChannel() {
   });
 }
 
+function getExpoProjectId() {
+  return Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId ?? null;
+}
+
 export async function registerAndSavePushToken(userId) {
   if (!userId) return null;
   if (!Device.isDevice) return null;
@@ -38,33 +43,17 @@ export async function registerAndSavePushToken(userId) {
     }
     if (status !== 'granted') return null;
 
-    let token = null;
-    let tokenType = null;
-
-    try {
-      const res = await Notifications.getDevicePushTokenAsync();
-      const t = res?.data ?? null;
-      const tp = res?.type ?? null;
-      if (tp === 'fcm' && t) {
-        token = t;
-        tokenType = tp;
-      }
-    } catch (_error) {
-      // Continua con el token de Expo como respaldo.
-    }
-
-    if (!token) {
-      const tokenRes = await Notifications.getExpoPushTokenAsync();
-      token = tokenRes?.data ?? null;
-      tokenType = 'expo';
-    }
-
+    const projectId = getExpoProjectId();
+    const tokenRes = projectId
+      ? await Notifications.getExpoPushTokenAsync({ projectId })
+      : await Notifications.getExpoPushTokenAsync();
+    const token = tokenRes?.data ?? null;
     if (!token) return null;
 
     const payload = {
       user_id: userId,
       token,
-      platform: tokenType ? `${Platform.OS}:${tokenType}` : Platform.OS,
+      platform: `${Platform.OS}:expo`,
       updated_at: new Date().toISOString(),
     };
 

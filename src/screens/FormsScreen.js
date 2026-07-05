@@ -4,24 +4,24 @@ import { ScrollView, View } from 'react-native';
 import { Button, Card, Snackbar, Text } from 'react-native-paper';
 
 import { getReportSteps, reportTypeTitle } from '../forms/reportSchemas';
+import { ROLE_ADMIN, ROLE_STUDENT } from '../lib/appRoles';
 import { createDraftReport } from '../lib/reports';
 import { useAuth } from '../state/AuthContext';
 import Header from '../components/Header';
 import FadeIn from '../components/FadeIn';
 
 function allowedTypesForRole(role) {
-  if (role === 'employer') return ['accident_mortal', 'incident_peligroso'];
-  if (role === 'medical_center') return ['accident_no_mortal', 'enfermedad_ocupacional'];
-  if (role === 'admin') return ['accident_mortal', 'incident_peligroso', 'accident_no_mortal', 'enfermedad_ocupacional'];
+  if (role === ROLE_STUDENT) return ['accident_mortal', 'incident_peligroso', 'accident_no_mortal', 'enfermedad_ocupacional'];
+  if (role === ROLE_ADMIN) return [];
   return [];
 }
 
 function typeSubtitle(t) {
   const map = {
-    accident_mortal: 'Formulario para notificar un accidente mortal.',
-    incident_peligroso: 'Formulario para notificar un incidente peligroso.',
-    accident_no_mortal: 'Formulario para notificar un accidente no mortal.',
-    enfermedad_ocupacional: 'Formulario para notificar una enfermedad ocupacional.',
+    accident_mortal: 'Formulario para registrar un accidente grave o mortal.',
+    incident_peligroso: 'Formulario para registrar un incidente peligroso.',
+    accident_no_mortal: 'Formulario para registrar un accidente no mortal.',
+    enfermedad_ocupacional: 'Formulario para registrar una afectacion o enfermedad asociada.',
   };
   return map[t] ?? '';
 }
@@ -35,7 +35,7 @@ export default function FormsScreen({ navigation }) {
 
   return (
     <View style={{ flex: 1 }}>
-      <Header title="Formularios" onBack={() => navigation.goBack()} />
+      <Header title="Formularios" />
 
       <ScrollView contentContainerStyle={{ padding: 16 }}>
       <FadeIn style={{ gap: 12 }}>
@@ -44,11 +44,11 @@ export default function FormsScreen({ navigation }) {
             <Text variant="titleMedium" style={{ fontWeight: '900' }}>
               Formularios disponibles
             </Text>
-            {role === 'employer' ? (
-              <Text style={{ opacity: 0.75 }}>Estos son los formularios que tienen los empleadores.</Text>
-            ) : (
-              <Text style={{ opacity: 0.75 }}>Lista de formularios según tu rol actual.</Text>
-            )}
+            <Text style={{ opacity: 0.75 }}>
+              {role === ROLE_STUDENT
+                ? 'Como estudiante puedes registrar cualquiera de los cuatro formularios.'
+                : 'El admin no crea formularios; los revisa y gestiona desde el dashboard.'}
+            </Text>
           </Card.Content>
         </Card>
 
@@ -110,4 +110,3 @@ export default function FormsScreen({ navigation }) {
     </View>
   );
 }
-

@@ -3,17 +3,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { Card, Chip, Text } from 'react-native-paper';
 
-import { listMyReports } from '../lib/reports';
+import { listMyReports, subscribeToReports } from '../lib/reports';
 import Header from '../components/Header';
 import FadeIn from '../components/FadeIn';
 import Pressy from '../components/Pressy';
 
 function reportTypeLabel(t) {
   const map = {
-    accident_mortal: 'Accidente Mortal',
+    accident_mortal: 'Accidente Grave o Mortal',
     incident_peligroso: 'Incidente Peligroso',
     accident_no_mortal: 'Accidente No Mortal',
-    enfermedad_ocupacional: 'Enfermedad Ocupacional',
+    enfermedad_ocupacional: 'Afectacion o Enfermedad Asociada',
   };
   return map[t] ?? String(t ?? '');
 }
@@ -27,6 +27,16 @@ function getPreviewText(data) {
   const text = String(raw ?? '').trim();
   if (!text) return '';
   return text.length > 110 ? `${text.slice(0, 110)}…` : text;
+}
+
+function adminStateLabel(state) {
+  const map = {
+    received: 'RECIBIDO',
+    observed: 'OBSERVADO',
+    signed: 'FIRMADO',
+    closed: 'CERRADO',
+  };
+  return map[state] ?? String(state ?? 'SIN REVISION').toUpperCase();
 }
 
 export default function ReportListScreen({ navigation }) {
@@ -50,11 +60,17 @@ export default function ReportListScreen({ navigation }) {
 
   useEffect(() => {
     load();
+    const unsubscribe = subscribeToReports(() => {
+      load();
+    });
+    return () => {
+      unsubscribe?.();
+    };
   }, [load]);
 
   return (
     <View style={{ flex: 1 }}>
-      <Header title="Mis reportes" onBack={() => navigation.goBack()} />
+      <Header title="Mis reportes" />
 
       <ScrollView
         contentContainerStyle={{ padding: 16 }}
@@ -85,6 +101,9 @@ export default function ReportListScreen({ navigation }) {
                 <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                   <Chip compact icon="progress-check">
                     {String(r.status ?? '').toUpperCase()}
+                  </Chip>
+                  <Chip compact icon="shield-check-outline">
+                    {adminStateLabel(r?.data?.admin_review?.state)}
                   </Chip>
                   <Chip compact icon="calendar">
                     {new Date(r.updated_at ?? r.created_at).toLocaleString()}

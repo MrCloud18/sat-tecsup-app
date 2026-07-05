@@ -1,23 +1,35 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { Platform, ScrollView, View } from 'react-native';
-import { Button, Card, Chip, Text } from 'react-native-paper';
+import { Button, Card, Chip, Snackbar, Text, TextInput } from 'react-native-paper';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 
-import { getReportById } from '../lib/reports';
+import { ROLE_ADMIN } from '../lib/appRoles';
 import { getReportSteps, reportTypeTitle } from '../forms/reportSchemas';
+import { getReportById, getReportByIdForAdmin, subscribeToReports, updateAdminReview } from '../lib/reports';
+import { useAuth } from '../state/AuthContext';
 import Header from '../components/Header';
 import FadeIn from '../components/FadeIn';
 
 function reportTypeLabel(t) {
   const map = {
-    accident_mortal: 'Notificar Accidente de Trabajo Mortal',
+    accident_mortal: 'Accidente Grave o Mortal',
     incident_peligroso: 'Notificar Incidente Peligroso',
-    accident_no_mortal: 'Notificar Accidente de Trabajo No Mortal',
-    enfermedad_ocupacional: 'Notificar Enfermedad Ocupacional',
+    accident_no_mortal: 'Accidente No Mortal',
+    enfermedad_ocupacional: 'Afectacion o Enfermedad Asociada',
   };
   return map[t] ?? String(t ?? '');
+}
+
+function adminStateLabel(state) {
+  const map = {
+    received: 'RECIBIDO',
+    observed: 'OBSERVADO',
+    signed: 'FIRMADO',
+    closed: 'CERRADO',
+  };
+  return map[state] ?? String(state ?? 'SIN REVISION').toUpperCase();
 }
 
 function getByPath(obj, path) {
@@ -173,25 +185,49 @@ function DetailRow({ label, value, isMultiline }) {
 }
 
 export default function ReportDetailScreen({ navigation, route }) {
+  const { role } = useAuth();
   const reportId = route?.params?.reportId;
   const [item, setItem] = useState(null);
   const [error, setError] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [reviewResponse, setReviewResponse] = useState('');
+  const [signatureName, setSignatureName] = useState('');
+  const [savingReview, setSavingReview] = useState(false);
+  const [snack, setSnack] = useState({ visible: false, message: '' });
+
+  const loadReport = useMemo(
+    () => async () => {
+      const r = role === ROLE_ADMIN ? await getReportByIdForAdmin(reportId) : await getReportById(reportId);
+      setItem(r);
+      setReviewResponse(String(r?.data?.admin_review?.response ?? ''));
+      setSignatureName(String(r?.data?.admin_review?.signature_name ?? ''));
+      return r;
+    },
+    [reportId, role],
+  );
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const r = await getReportById(reportId);
-        if (!cancelled) setItem(r);
+        const r = await loadReport();
+        if (!cancelled) {
+          setError('');
+        }
       } catch (e) {
         if (!cancelled) setError(String(e?.message ?? e));
       }
     })();
+    const unsubscribe = subscribeToReports((payload) => {
+      const changedId = payload?.new?.id ?? payload?.old?.id;
+      if (changedId !== reportId) return;
+      loadReport().catch(() => {});
+    });
     return () => {
       cancelled = true;
+      unsubscribe?.();
     };
-  }, [reportId]);
+  }, [loadReport, reportId, role]);
 
   const steps = useMemo(() => {
     if (!item?.report_type || !item?.role_used) return [];
@@ -199,6 +235,35 @@ export default function ReportDetailScreen({ navigation, route }) {
   }, [item?.report_type, item?.role_used]);
 
   const canGeneratePdf = Boolean(item && !error);
+  const adminReview = item?.data?.admin_review ?? {};
+  const isAdmin = role === ROLE_ADMIN;
+
+  async function saveAdminReview({ state, signReport = false } = {}) {
+    if (!item?.id) return;
+    setSavingReview(true);
+    try {
+      const result = await updateAdminReview({
+        reportId: item.id,
+        response: reviewResponse,
+        state: state ?? adminReview.state ?? 'received',
+        signatureName,
+        signReport,
+      });
+      const refreshed = role === ROLE_ADMIN ? await getReportByIdForAdmin(item.id) : await getReportById(item.id);
+      setItem(refreshed);
+      setReviewResponse(String(refreshed?.data?.admin_review?.response ?? ''));
+      setSignatureName(String(refreshed?.data?.admin_review?.signature_name ?? ''));
+      if (result?.notification?.ok === false) {
+        setSnack({ visible: true, message: `Revision guardada, pero la notificacion fallo: ${result.notification.error}` });
+      } else {
+        setSnack({ visible: true, message: 'Revision administrativa guardada.' });
+      }
+    } catch (e) {
+      setSnack({ visible: true, message: `No se pudo guardar la revision: ${e?.message ?? e}` });
+    } finally {
+      setSavingReview(false);
+    }
+  }
 
   return (
     <View style={{ flex: 1 }}>
@@ -228,6 +293,9 @@ export default function ReportDetailScreen({ navigation, route }) {
                 <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                   <Chip icon="progress-check" compact>
                     {String(item.status ?? '').toUpperCase()}
+                  </Chip>
+                  <Chip icon="shield-check-outline" compact>
+                    {adminStateLabel(adminReview.state)}
                   </Chip>
                   <Chip icon="calendar" compact>
                     {new Date(item.updated_at ?? item.created_at).toLocaleString()}
@@ -271,6 +339,62 @@ export default function ReportDetailScreen({ navigation, route }) {
               </Card.Content>
             </Card>
 
+            {isAdmin ? (
+              <Card>
+                <Card.Content style={{ gap: 10 }}>
+                  <Text variant="titleSmall" style={{ fontWeight: '900' }}>
+                    Revision del admin
+                  </Text>
+                  <Text style={{ opacity: 0.75 }}>
+                    Responde el formulario, cambia su estado y deja constancia de firma cuando corresponda.
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                    {['received', 'observed', 'closed'].map((state) => (
+                      <Chip
+                        key={state}
+                        selected={adminReview.state === state}
+                        onPress={() => saveAdminReview({ state })}
+                        disabled={savingReview}
+                      >
+                        {adminStateLabel(state)}
+                      </Chip>
+                    ))}
+                  </View>
+                  <TextInput
+                    label="Respuesta u observaciones del admin"
+                    value={reviewResponse}
+                    onChangeText={setReviewResponse}
+                    multiline
+                    numberOfLines={4}
+                    style={{ minHeight: 110 }}
+                  />
+                  <TextInput
+                    label="Firma / nombre del responsable"
+                    value={signatureName}
+                    onChangeText={setSignatureName}
+                  />
+                  <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                    <Button mode="outlined" onPress={() => saveAdminReview({ state: adminReview.state ?? 'received' })} loading={savingReview} disabled={savingReview}>
+                      Guardar respuesta
+                    </Button>
+                    <Button
+                      mode="contained"
+                      onPress={() => saveAdminReview({ state: 'signed', signReport: true })}
+                      loading={savingReview}
+                      disabled={savingReview}
+                    >
+                      Firmar formulario
+                    </Button>
+                  </View>
+                  {adminReview.signed_at ? (
+                    <Text style={{ opacity: 0.75 }}>
+                      Firmado: {new Date(adminReview.signed_at).toLocaleString()}
+                    </Text>
+                  ) : null}
+                </Card.Content>
+              </Card>
+            ) : null}
+
             <Card>
               <Card.Content style={{ gap: 8 }}>
                 <Text variant="titleSmall" style={{ fontWeight: '900' }}>
@@ -306,6 +430,9 @@ export default function ReportDetailScreen({ navigation, route }) {
         )}
       </FadeIn>
       </ScrollView>
+      <Snackbar visible={snack.visible} onDismiss={() => setSnack({ visible: false, message: '' })} duration={4500}>
+        {snack.message}
+      </Snackbar>
     </View>
   );
 }

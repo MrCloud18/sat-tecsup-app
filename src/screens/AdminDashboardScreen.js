@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { RefreshControl, ScrollView, View } from 'react-native';
-import { Button, Card, Chip, Text } from 'react-native-paper';
+import { Button, Card, Chip, Snackbar, Text } from 'react-native-paper';
 
-import { listReports } from '../lib/reports';
+import { listReportsForAdmin, subscribeToReports } from '../lib/reports';
+import { roleLabel } from '../lib/appRoles';
 import { useAuth } from '../state/AuthContext';
 import Header from '../components/Header';
 import FadeIn from '../components/FadeIn';
@@ -11,20 +12,25 @@ import Pressy from '../components/Pressy';
 
 function reportTypeLabel(t) {
   const map = {
-    accident_mortal: 'Accidente Mortal',
+    accident_mortal: 'Accidente Grave o Mortal',
     incident_peligroso: 'Incidente Peligroso',
     accident_no_mortal: 'Accidente No Mortal',
-    enfermedad_ocupacional: 'Enfermedad Ocupacional',
+    enfermedad_ocupacional: 'Afectacion o Enfermedad Asociada',
   };
   return map[t] ?? String(t ?? '');
 }
 
-function getOrgLabel(data) {
-  const org = data?.org ?? {};
-  const name = org.razon_social || org.nombre || '';
-  const ruc = org.ruc || '';
-  const text = [name, ruc ? `RUC ${ruc}` : ''].filter(Boolean).join(' · ');
-  return text.trim() ? text : 'Sin datos de entidad';
+function getStudentLabel(data) {
+  const student = data?.student ?? {};
+  const name = student.full_name || '';
+  const career = student.career || '';
+  const code = student.code || '';
+  const text = [name, career, code].filter(Boolean).join(' · ');
+  return text.trim() ? text : 'Sin datos del estudiante';
+}
+
+function getAdminState(report) {
+  return String(report?.data?.admin_review?.state ?? 'received').toUpperCase();
 }
 
 function dayKey(iso) {
@@ -82,23 +88,24 @@ function BarList({ title, rows, total }) {
 }
 
 export default function AdminDashboardScreen({ navigation }) {
-  const { signOut } = useAuth();
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [statusFilter, setStatusFilter] = useState('submitted');
   const [showCount, setShowCount] = useState(50);
+  const [snack, setSnack] = useState({ visible: false, message: '' });
 
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
       const status = statusFilter === 'all' ? null : statusFilter;
-      const data = await listReports({ status: status || undefined, limit: 1000 });
+      const data = await listReportsForAdmin({ status: status || undefined, limit: 1000 });
       setItems(data);
       setLoaded(true);
-    } catch (_) {
+    } catch (e) {
       setItems([]);
       setLoaded(true);
+      setSnack({ visible: true, message: `No se pudieron cargar los reportes: ${e?.message ?? e}` });
     } finally {
       setRefreshing(false);
     }
@@ -106,6 +113,12 @@ export default function AdminDashboardScreen({ navigation }) {
 
   useEffect(() => {
     load();
+    const unsubscribe = subscribeToReports(() => {
+      load();
+    });
+    return () => {
+      unsubscribe?.();
+    };
   }, [load]);
 
   const totals = useMemo(() => {
@@ -118,22 +131,14 @@ export default function AdminDashboardScreen({ navigation }) {
       if (Number.isNaN(d.getTime())) return false;
       return Date.now() - d.getTime() <= 24 * 60 * 60 * 1000;
     }).length;
-    const altoRiesgo = items.filter((r) => Boolean(r?.data?.org?.alto_riesgo)).length;
-    return { total, submitted, draft, last24h, altoRiesgo };
+    const signed = items.filter((r) => r?.data?.admin_review?.state === 'signed').length;
+    return { total, submitted, draft, last24h, signed };
   }, [items]);
 
   const byStatus = useMemo(() => countBy(items, (r) => String(r.status ?? '').toUpperCase()), [items]);
   const byType = useMemo(() => countBy(items, (r) => reportTypeLabel(r.report_type)), [items]);
-  const byRoleUsed = useMemo(() => countBy(items, (r) => String(r.role_used ?? '').toUpperCase()), [items]);
-  const byHighRisk = useMemo(
-    () =>
-      countBy(items, (r) => {
-        const v = r?.data?.org?.alto_riesgo;
-        if (v == null) return '—';
-        return v ? 'ALTO RIESGO' : 'NO ALTO RIESGO';
-      }),
-    [items],
-  );
+  const byRoleUsed = useMemo(() => countBy(items, (r) => roleLabel(r.role_used)), [items]);
+  const byAdminState = useMemo(() => countBy(items, (r) => getAdminState(r)), [items]);
   const byLocation = useMemo(() => {
     const rows = countBy(items, (r) => String(r?.data?.event?.location ?? '').trim());
     return rows.slice(0, 10);
@@ -165,10 +170,8 @@ export default function AdminDashboardScreen({ navigation }) {
       <Header
         title="Admin · Dashboard"
         actions={[
-          { icon: 'file-document-outline', onPress: () => navigation.navigate('Forms'), accessibilityLabel: 'Formularios' },
+          { icon: 'file-document-multiple-outline', onPress: () => navigation.navigate('AdminReportsTab'), accessibilityLabel: 'Reportes' },
           { icon: 'account-circle', onPress: () => navigation.navigate('Profile'), accessibilityLabel: 'Perfil' },
-          { icon: 'swap-horizontal', onPress: () => navigation.navigate('Role'), accessibilityLabel: 'Cambiar rol' },
-          { icon: 'logout', onPress: signOut, accessibilityLabel: 'Cerrar sesión' },
         ]}
       />
 
@@ -182,12 +185,15 @@ export default function AdminDashboardScreen({ navigation }) {
             <Text variant="titleMedium" style={{ fontWeight: '900' }}>
               Resumen
             </Text>
+            <Button mode="outlined" onPress={() => navigation.navigate('AdminReportsTab')}>
+              Ver bandeja de reportes
+            </Button>
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
               <Chip icon="clipboard-list-outline">Total: {totals.total}</Chip>
               <Chip icon="send">SUBMITTED: {totals.submitted}</Chip>
               <Chip icon="pencil">DRAFT: {totals.draft}</Chip>
               <Chip icon="clock-outline">24h: {totals.last24h}</Chip>
-              <Chip icon="alert-octagon-outline">Alto riesgo: {totals.altoRiesgo}</Chip>
+              <Chip icon="signature">Firmados: {totals.signed}</Chip>
             </View>
           </Card.Content>
         </Card>
@@ -216,8 +222,8 @@ export default function AdminDashboardScreen({ navigation }) {
 
         <BarList title="Por estado" rows={byStatus} total={totals.total} />
         <BarList title="Por tipo" rows={byType} total={totals.total} />
-        <BarList title="Por rol (quién lo registró)" rows={byRoleUsed} total={totals.total} />
-        <BarList title="Alto riesgo" rows={byHighRisk} total={totals.total} />
+        <BarList title="Por rol" rows={byRoleUsed} total={totals.total} />
+        <BarList title="Revision administrativa" rows={byAdminState} total={totals.total} />
         <BarList title="Top 10 áreas / lugares" rows={byLocation} total={Math.max(1, ...byLocation.map((r) => r.value))} />
         <BarList title="Últimos 14 días (DD-MM)" rows={last14Days} total={Math.max(1, ...last14Days.map((r) => r.value))} />
 
@@ -253,11 +259,14 @@ export default function AdminDashboardScreen({ navigation }) {
                 {reportTypeLabel(r.report_type)}
               </Text>
               <Text style={{ opacity: 0.75 }} numberOfLines={2}>
-                {getOrgLabel(r.data)}
+                {getStudentLabel(r.data)}
               </Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 <Chip compact icon="progress-check">
                   {String(r.status ?? '').toUpperCase()}
+                </Chip>
+                <Chip compact icon="shield-check-outline">
+                  {getAdminState(r)}
                 </Chip>
                 <Chip compact icon="calendar">
                   {new Date(r.updated_at ?? r.created_at).toLocaleString()}
@@ -274,6 +283,9 @@ export default function AdminDashboardScreen({ navigation }) {
         ))}
       </FadeIn>
       </ScrollView>
+      <Snackbar visible={snack.visible} onDismiss={() => setSnack({ visible: false, message: '' })} duration={5000}>
+        {snack.message}
+      </Snackbar>
     </View>
   );
 }

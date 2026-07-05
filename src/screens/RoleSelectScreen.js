@@ -4,15 +4,10 @@ import { ScrollView, View } from 'react-native';
 import { Button, Card, Snackbar, Text } from 'react-native-paper';
 
 import { fetchUserRoles } from '../lib/roles';
+import { roleLabel } from '../lib/appRoles';
 import { useAuth } from '../state/AuthContext';
 import Header from '../components/Header';
 import FadeIn from '../components/FadeIn';
-
-function roleLabel(role) {
-  if (role === 'employer') return 'EMPLEADOR';
-  if (role === 'medical_center') return 'CENTRO MÉDICO ASISTENCIAL';
-  return String(role ?? '').toUpperCase();
-}
 
 export default function RoleSelectScreen({ navigation }) {
   const { userId, setRole, signOut } = useAuth();
@@ -32,7 +27,7 @@ export default function RoleSelectScreen({ navigation }) {
         setRoles(rs);
         if (rs.length === 1) {
           await setRole(rs[0]);
-          navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
+          navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
         }
       } catch (e) {
         if (!cancelled) setSnack({ visible: true, message: `Error: ${e?.message ?? e}` });
@@ -58,7 +53,7 @@ export default function RoleSelectScreen({ navigation }) {
           Selecciona tu rol
         </Text>
         <Text variant="bodyMedium" style={{ opacity: 0.75 }}>
-          El rol define qué tipo de reportes puedes gestionar.
+          El rol define qué vistas y acciones tendrás dentro de la app.
         </Text>
 
         {loading ? (
@@ -92,7 +87,7 @@ export default function RoleSelectScreen({ navigation }) {
                   mode="contained"
                   onPress={async () => {
                     await setRole(r);
-                    navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
+                    navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
                   }}
                 >
                   Continuar

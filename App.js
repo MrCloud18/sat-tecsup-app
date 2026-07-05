@@ -45,12 +45,6 @@ export default function App() {
       const nav = navigationRef.current;
       if (!nav?.isReady?.()) return;
 
-      const type = data?.type;
-      if (type === 'medical_center_pin_changed') {
-        nav.navigate('Profile');
-        return;
-      }
-
       const reportId = data?.reportId;
       if (reportId) nav.navigate('ReportDetail', { reportId });
     });

@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { Button, Card, ProgressBar, Snackbar, Switch, Text, TextInput } from 'react-native-paper';
+import DateTimePicker from '@react-native-community/datetimepicker';
 
 import { getReportById, createDraftReport, submitReport, updateDraftReport } from '../lib/reports';
 import { supabase } from '../lib/supabase';
 import { getReportSteps, reportTypeTitle } from '../forms/reportSchemas';
+import { ROLE_ADMIN, ROLE_STUDENT } from '../lib/appRoles';
 import { useAuth } from '../state/AuthContext';
 import Header from '../components/Header';
 import FadeIn from '../components/FadeIn';
 
 function allowedTypesForRole(role) {
-  if (role === 'employer') return ['accident_mortal', 'incident_peligroso'];
-  if (role === 'medical_center') return ['accident_no_mortal', 'enfermedad_ocupacional'];
+  if (role === ROLE_STUDENT) return ['accident_mortal', 'incident_peligroso', 'accident_no_mortal', 'enfermedad_ocupacional'];
+  if (role === ROLE_ADMIN) return [];
   return [];
 }
 
@@ -59,6 +61,49 @@ function sanitizeDigits(val, maxLength) {
   return only;
 }
 
+function formatDateValue(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatTimeValue(date) {
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+function parseStoredDate(value, mode) {
+  if (typeof value === 'string' && value.trim()) {
+    if (mode === 'date') {
+      const candidate = new Date(`${value}T12:00:00`);
+      if (!Number.isNaN(candidate.getTime())) return candidate;
+    }
+    if (mode === 'time') {
+      const [hours, minutes] = value.split(':').map((part) => Number(part));
+      const candidate = new Date();
+      candidate.setHours(Number.isFinite(hours) ? hours : 12, Number.isFinite(minutes) ? minutes : 0, 0, 0);
+      return candidate;
+    }
+  }
+  return new Date();
+}
+
+function displayFieldValue(field, value) {
+  if (value == null || value === '') return '';
+  if (field.type === 'date') {
+    const date = new Date(`${value}T12:00:00`);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return date.toLocaleDateString();
+  }
+  if (field.type === 'time') {
+    const [hours, minutes] = String(value).split(':');
+    return `${hours ?? '00'}:${minutes ?? '00'}`;
+  }
+  return String(value);
+}
+
 function validateRequiredFields(fields, data) {
   const missing = [];
   for (const f of fields) {
@@ -85,6 +130,7 @@ export default function ReportWizardScreen({ navigation, route }) {
   const [report, setReport] = useState(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [formData, setFormData] = useState({});
+  const [picker, setPicker] = useState({ visible: false, field: null, mode: 'date' });
 
   const types = useMemo(() => allowedTypesForRole(role), [role]);
   const steps = useMemo(() => {
@@ -124,25 +170,20 @@ export default function ReportWizardScreen({ navigation, route }) {
     let cancelled = false;
     (async () => {
       try {
-        const alreadyHasOrg = Boolean(getByPath(formData, 'org'));
-        const alreadyHasReporter = Boolean(getByPath(formData, 'reporter'));
-        if (alreadyHasOrg && alreadyHasReporter) return;
+        const alreadyHasStudent = Boolean(getByPath(formData, 'student.full_name'));
+        if (alreadyHasStudent) return;
 
-        const profileRes = await supabase.from('profiles').select('full_name, identifier, identifier_type').eq('id', userId).maybeSingle();
+        const profileRes = await supabase.from('profiles').select('full_name, identifier').eq('id', userId).maybeSingle();
         if (profileRes.error) throw profileRes.error;
-
-        const orgTable = report.role_used === 'employer' ? 'employer_profiles' : 'medical_center_profiles';
-        const orgRes = await supabase.from(orgTable).select('*').eq('user_id', userId).maybeSingle();
-        if (orgRes.error) throw orgRes.error;
+        const authRes = await supabase.auth.getUser();
+        if (authRes.error) throw authRes.error;
 
         if (cancelled) return;
 
         let next = formData ?? {};
-        if (!alreadyHasOrg && orgRes.data) next = setByPath(next, 'org', orgRes.data);
-        if (!alreadyHasReporter && profileRes.data) {
-          next = setByPath(next, 'reporter.full_name', profileRes.data.full_name ?? '');
-          next = setByPath(next, 'reporter.dni', profileRes.data.identifier_type === 'DNI' ? profileRes.data.identifier ?? '' : '');
-        }
+        next = setByPath(next, 'student.full_name', profileRes.data?.full_name ?? '');
+        next = setByPath(next, 'student.email', authRes.data?.user?.email ?? '');
+        next = setByPath(next, 'student.code', profileRes.data?.identifier ?? '');
         setFormData(next);
       } catch (_) {}
     })();
@@ -203,8 +244,12 @@ export default function ReportWizardScreen({ navigation, route }) {
 
     setSubmitting(true);
     try {
-      await submitReport({ reportId, data: formData, lastStep: steps.length });
-      setSnack({ visible: true, message: 'Reporte enviado. Quedó registrado como SUBMITTED.' });
+      const notification = await submitReport({ reportId, data: formData, lastStep: steps.length });
+      if (notification?.ok === false) {
+        setSnack({ visible: true, message: `Reporte enviado, pero la notificacion fallo: ${notification.error}` });
+      } else {
+        setSnack({ visible: true, message: 'Reporte enviado. Quedó registrado como SUBMITTED.' });
+      }
       navigation.replace('ReportDetail', { reportId });
     } catch (e) {
       const msg = String(e?.message ?? e);
@@ -224,7 +269,30 @@ export default function ReportWizardScreen({ navigation, route }) {
 
   const canGoBackStep = Boolean(reportId && steps.length && stepIndex > 0);
 
+  function openPicker(field) {
+    setPicker({ visible: true, field, mode: field.type === 'time' ? 'time' : 'date' });
+  }
+
+  function handlePickerChange(_, selectedDate) {
+    if (!picker.field) return;
+    if (Platform.OS === 'android') {
+      if (!selectedDate) {
+        setPicker({ visible: false, field: null, mode: 'date' });
+        return;
+      }
+      const nextValue = picker.mode === 'time' ? formatTimeValue(selectedDate) : formatDateValue(selectedDate);
+      setFormData((prev) => setByPath(prev, picker.field.key, nextValue));
+      setPicker({ visible: false, field: null, mode: 'date' });
+      return;
+    }
+    if (selectedDate) {
+      const nextValue = picker.mode === 'time' ? formatTimeValue(selectedDate) : formatDateValue(selectedDate);
+      setFormData((prev) => setByPath(prev, picker.field.key, nextValue));
+    }
+  }
+
   return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     <View style={{ flex: 1 }}>
       <Header
         title={headerTitle}
@@ -313,7 +381,7 @@ export default function ReportWizardScreen({ navigation, route }) {
           </Card>
         </ScrollView>
       ) : (
-        <ScrollView contentContainerStyle={{ padding: 16 }}>
+        <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
         <FadeIn key={stepIndex} style={{ gap: 12 }} duration={260} distance={10}>
           <Card>
             <Card.Content style={{ gap: 10 }}>
@@ -341,6 +409,32 @@ export default function ReportWizardScreen({ navigation, route }) {
                   );
                 }
 
+                if (f.type === 'date' || f.type === 'time') {
+                  const pickerValue = parseStoredDate(val, f.type);
+                  return (
+                    <View key={f.key} style={{ gap: 8 }}>
+                      <Pressable onPress={() => openPicker(f)}>
+                        <TextInput
+                          label={f.required ? `${f.label} *` : f.label}
+                          value={displayFieldValue(f, val)}
+                          editable={false}
+                          pointerEvents="none"
+                          right={<TextInput.Icon icon={f.type === 'time' ? 'clock-outline' : 'calendar-month-outline'} />}
+                        />
+                      </Pressable>
+                      {picker.visible && picker.field?.key === f.key ? (
+                        <DateTimePicker
+                          value={pickerValue}
+                          mode={f.type}
+                          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                          is24Hour
+                          onChange={handlePickerChange}
+                        />
+                      ) : null}
+                    </View>
+                  );
+                }
+
                 const isNumeric = f.type === 'number';
                 const textValue = val == null ? '' : String(val);
                 return (
@@ -356,6 +450,7 @@ export default function ReportWizardScreen({ navigation, route }) {
                     multiline={f.type === 'multiline'}
                     numberOfLines={f.type === 'multiline' ? 4 : 1}
                     maxLength={f.maxLength}
+                    style={f.type === 'multiline' ? { minHeight: 110 } : undefined}
                   />
                 );
               })}
@@ -383,5 +478,6 @@ export default function ReportWizardScreen({ navigation, route }) {
         {snack.message}
       </Snackbar>
     </View>
+    </KeyboardAvoidingView>
   );
 }

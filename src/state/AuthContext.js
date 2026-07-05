@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 
 import { registerAndSavePushToken } from '../lib/pushTokens';
 import { supabase } from '../lib/supabase';
@@ -52,13 +53,30 @@ export function AuthProvider({ children }) {
     if (!userId) return;
     if (pushTokenSavedFor === userId) return;
 
-    registerAndSavePushToken(userId)
-      .then(() => {
-        setPushTokenSavedFor(userId);
-      })
-      .catch(() => {
+    let cancelled = false;
+
+    async function attempt() {
+      try {
+        const token = await registerAndSavePushToken(userId);
+        if (!cancelled && token) setPushTokenSavedFor(userId);
+      } catch (_) {
         // El registro del push token es opcional; no debe interrumpir el flujo de la app.
-      });
+      }
+    }
+
+    attempt();
+    const intervalId = setInterval(() => {
+      attempt();
+    }, 15000);
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') attempt();
+    });
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+      appStateSub.remove();
+    };
   }, [pushTokenSavedFor, session?.user?.id]);
 
   const value = useMemo(() => {
@@ -80,6 +98,7 @@ export function AuthProvider({ children }) {
       signOut: async () => {
         await AsyncStorage.removeItem(ROLE_KEY);
         setRole(null);
+        setPushTokenSavedFor(null);
         await supabase.auth.signOut();
       },
     };

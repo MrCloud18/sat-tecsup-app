@@ -3,39 +3,47 @@ import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { Button, SegmentedButtons, Snackbar, Surface, Text, TextInput } from 'react-native-paper';
 
-import { validateMedicalCenterPin } from '../lib/accessPin';
+import { ROLE_ADMIN, ROLE_STUDENT, registrationRoleLabel } from '../lib/appRoles';
 import { supabase } from '../lib/supabase';
 import FadeIn from '../components/FadeIn';
 
 export default function RegisterScreen({ navigation }) {
-  const [role, setRole] = useState('employer');
-  const [email, setEmail] = useState('');
+  const [role, setRole] = useState(ROLE_STUDENT);
   const [fullName, setFullName] = useState('');
-  const [identifier, setIdentifier] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [medicalCenterPin, setMedicalCenterPin] = useState('');
+  const [adminCode, setAdminCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [snack, setSnack] = useState({ visible: false, message: '' });
 
-  const idLabel = useMemo(() => (role === 'employer' ? 'RUC (11 dígitos)' : 'DNI (8 dígitos)'), [role]);
-
   function validate() {
-    const em = email.trim();
     const fn = fullName.trim();
-    const id = identifier.trim();
-    if (!em) return 'Correo obligatorio';
+    const em = email.trim().toLowerCase();
     if (!fn) return 'Nombre obligatorio';
-    if (!id) return 'Identificador obligatorio';
-    if (role === 'employer' && id.length !== 11) return 'RUC de 11 dígitos';
-    if (role === 'medical_center' && id.length !== 8) return 'DNI de 8 dígitos';
-    if (role === 'medical_center') {
-      const pin = medicalCenterPin.trim();
-      if (!pin) return 'PIN de acceso obligatorio (Centro Médico)';
-      if (!/^\d{6}$/.test(pin)) return 'PIN debe tener 6 dígitos';
+    if (!em) return 'Correo obligatorio';
+    if (!em.includes('@')) return 'Ingresa un correo valido';
+    if (role === ROLE_ADMIN) {
+      const code = adminCode.trim();
+      if (!code) return 'Codigo de admin obligatorio';
     }
     if ((password ?? '').length < 6) return 'Mínimo 6 caracteres';
     return null;
+  }
+
+  function getFriendlyErrorMessage(error) {
+    const raw = String(error?.message ?? error ?? '').trim();
+    if (!raw) return 'No se pudo completar el registro.';
+    if (raw.includes('User already registered')) {
+      return 'Ese correo ya existe. Intenta iniciar sesión.';
+    }
+    if (raw.includes('Database error saving new user')) {
+      return 'La base de datos rechazó el registro. Revisa el script SQL de Supabase antes de volver a intentar.';
+    }
+    if (raw.toLowerCase().includes('codigo') || raw.toLowerCase().includes('admin')) {
+      return raw;
+    }
+    return raw;
   }
 
   async function onRegister() {
@@ -47,23 +55,14 @@ export default function RegisterScreen({ navigation }) {
 
     setIsLoading(true);
     try {
-      const identifierType = role === 'employer' ? 'RUC' : 'DNI';
-      const idVal = identifier.trim();
-
-      if (role === 'medical_center') {
-        const ok = await validateMedicalCenterPin(medicalCenterPin);
-        if (!ok) throw new Error('PIN inválido para Centro Médico');
-      }
-
       const { data, error } = await supabase.auth.signUp({
-        email: email.trim(),
+        email: email.trim().toLowerCase(),
         password,
         options: {
           data: {
             full_name: fullName.trim(),
             role,
-            identifier_type: identifierType,
-            identifier: idVal,
+            admin_code: adminCode.trim(),
           },
         },
       });
@@ -72,41 +71,12 @@ export default function RegisterScreen({ navigation }) {
       const userId = data?.user?.id;
       if (!userId) throw new Error('Error al crear usuario');
 
-      const profileInsert = await supabase.from('profiles').insert({
-        id: userId,
-        identifier_type: identifierType,
-        identifier: idVal,
-        full_name: fullName.trim(),
-      });
-      if (profileInsert.error) throw profileInsert.error;
-
-      const roleInsert = await supabase.from('user_roles').insert({
-        user_id: userId,
-        role,
-      });
-      if (roleInsert.error) throw roleInsert.error;
-
-      if (role === 'employer') {
-        const employer = await supabase.from('employer_profiles').insert({
-          user_id: userId,
-          ruc: idVal,
-          razon_social: fullName.trim(),
-        });
-        if (employer.error) throw employer.error;
-      } else {
-        const medical = await supabase.from('medical_center_profiles').insert({
-          user_id: userId,
-          nombre: fullName.trim(),
-          ruc: idVal,
-        });
-        if (medical.error) throw medical.error;
-      }
-
-      setSnack({ visible: true, message: 'Registro exitoso. Por favor inicia sesión.' });
+      await supabase.auth.signOut().catch(() => {});
+      setSnack({ visible: true, message: `Registro exitoso como ${registrationRoleLabel(role)}. Ahora inicia sesion.` });
       navigation.replace('Login');
     } catch (e) {
       console.error('Registration error:', e);
-      setSnack({ visible: true, message: `Error: ${e?.message ?? JSON.stringify(e)}` });
+      setSnack({ visible: true, message: getFriendlyErrorMessage(e) });
     } finally {
       setIsLoading(false);
     }
@@ -121,22 +91,27 @@ export default function RegisterScreen({ navigation }) {
             Registro Tecsup
           </Text>
           <Text variant="bodyMedium" style={{ opacity: 0.7, textAlign: 'center' }}>
-            Crea tu cuenta y selecciona tu rol inicial
+            Crea tu cuenta y selecciona si ingresarás como estudiante o admin
           </Text>
         </View>
 
         <Surface style={{ padding: 18, borderRadius: 20, gap: 12 }} elevation={2}>
           <SegmentedButtons
             value={role}
-            onValueChange={setRole}
+            onValueChange={(nextRole) => {
+              setRole(nextRole);
+              setAdminCode('');
+            }}
             buttons={[
-              { value: 'employer', label: 'Empleador' },
-              { value: 'medical_center', label: 'Centro Médico' },
+              { value: ROLE_STUDENT, label: 'Estudiante' },
+              { value: ROLE_ADMIN, label: 'Admin' },
             ]}
           />
 
+          <TextInput label="Nombre completo" value={fullName} onChangeText={setFullName} autoCorrect={false} />
+
           <TextInput
-            label="Correo"
+            label="Correo institucional o personal"
             value={email}
             onChangeText={setEmail}
             keyboardType="email-address"
@@ -144,21 +119,13 @@ export default function RegisterScreen({ navigation }) {
             autoCorrect={false}
           />
 
-          <TextInput label="Nombre completo" value={fullName} onChangeText={setFullName} autoCorrect={false} />
-
-          <TextInput
-            label={idLabel}
-            value={identifier}
-            onChangeText={setIdentifier}
-            keyboardType="number-pad"
-          />
-
-          {role === 'medical_center' ? (
+          {role === ROLE_ADMIN ? (
             <TextInput
-              label="PIN de acceso (Centro Médico)"
-              value={medicalCenterPin}
-              onChangeText={(t) => setMedicalCenterPin(String(t ?? '').replace(/[^\d]/g, '').slice(0, 6))}
-              keyboardType="number-pad"
+              label="Codigo de administrador"
+              value={adminCode}
+              onChangeText={(t) => setAdminCode(String(t ?? '').trim())}
+              autoCapitalize="none"
+              autoCorrect={false}
             />
           ) : null}
 

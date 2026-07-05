@@ -12,7 +12,7 @@ export default ({ config }) => {
     name: 'SAT Tecsup',
     slug: 'sat-tecsup',
     scheme: 'sattecsup',
-    plugins: Array.from(new Set([...(config.plugins ?? []), 'expo-notifications'])),
+    plugins: Array.from(new Set([...(config.plugins ?? []), 'expo-notifications', '@react-native-community/datetimepicker'])),
     ios: {
       ...config.ios,
       bundleIdentifier: 'com.sattecsup.app',

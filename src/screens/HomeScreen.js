@@ -3,17 +3,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Button, Card, Chip, Text } from 'react-native-paper';
 
-import { listMyReports } from '../lib/reports';
+import { ROLE_STUDENT, roleLabel } from '../lib/appRoles';
+import { listMyReports, subscribeToReports } from '../lib/reports';
 import { useAuth } from '../state/AuthContext';
 import Header from '../components/Header';
 import FadeIn from '../components/FadeIn';
 import Pressy from '../components/Pressy';
-
-function roleLabel(role) {
-  if (role === 'employer') return 'EMPLEADOR';
-  if (role === 'medical_center') return 'CENTRO MÉDICO';
-  return String(role ?? '').toUpperCase();
-}
 
 function reportTypeLabel(t) {
   const map = {
@@ -36,8 +31,18 @@ function getPreviewText(data) {
   return text.length > 90 ? `${text.slice(0, 90)}…` : text;
 }
 
+function adminStateLabel(state) {
+  const map = {
+    received: 'RECIBIDO',
+    observed: 'OBSERVADO',
+    signed: 'FIRMADO',
+    closed: 'CERRADO',
+  };
+  return map[state] ?? String(state ?? 'SIN REVISION').toUpperCase();
+}
+
 export default function HomeScreen({ navigation }) {
-  const { role, signOut } = useAuth();
+  const { role } = useAuth();
   const [recent, setRecent] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -45,7 +50,7 @@ export default function HomeScreen({ navigation }) {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    async function load() {
       setLoading(true);
       try {
         const all = await listMyReports();
@@ -55,9 +60,16 @@ export default function HomeScreen({ navigation }) {
       } finally {
         if (!cancelled) setLoading(false);
       }
-    })();
+    }
+
+    load();
+    const unsubscribe = subscribeToReports(() => {
+      load();
+    });
+
     return () => {
       cancelled = true;
+      unsubscribe?.();
     };
   }, []);
 
@@ -68,8 +80,6 @@ export default function HomeScreen({ navigation }) {
         subtitle="Panel principal"
         actions={[
           { icon: 'account-circle', onPress: () => navigation.navigate('Profile'), accessibilityLabel: 'Perfil' },
-          { icon: 'swap-horizontal', onPress: () => navigation.navigate('Role'), accessibilityLabel: 'Cambiar rol' },
-          { icon: 'logout', onPress: signOut, accessibilityLabel: 'Cerrar sesión' },
         ]}
       />
 
@@ -87,7 +97,9 @@ export default function HomeScreen({ navigation }) {
               </Chip>
             </View>
             <Text style={{ opacity: 0.75 }}>
-              Crea nuevos reportes o revisa el estado de tus notificaciones recientes.
+              {role === ROLE_STUDENT
+                ? 'Registra tus formularios de accidentes y revisa su estado.'
+                : 'Revisa tus reportes recientes y el seguimiento administrativo.'}
             </Text>
           </Card.Content>
         </Card>
@@ -135,6 +147,9 @@ export default function HomeScreen({ navigation }) {
                 <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                   <Chip icon="progress-check" compact>
                     {String(r.status ?? '').toUpperCase()}
+                  </Chip>
+                  <Chip icon="shield-check-outline" compact>
+                    {adminStateLabel(r?.data?.admin_review?.state)}
                   </Chip>
                   <Chip icon="calendar" compact>
                     {new Date(r.updated_at ?? r.created_at).toLocaleString()}

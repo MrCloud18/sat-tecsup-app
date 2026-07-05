@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { Image, KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
-import { Button, Checkbox, SegmentedButtons, Snackbar, Surface, Text, TextInput } from 'react-native-paper';
+import { Button, Checkbox, Snackbar, Surface, Text, TextInput } from 'react-native-paper';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -9,69 +9,38 @@ import { supabase } from '../lib/supabase';
 import FadeIn from '../components/FadeIn';
 
 const STORAGE = {
-  identifier: 'login.identifier',
-  username: 'login.username',
-  idType: 'login.idType',
+  email: 'login.email',
 };
 
-function sanitize(val, regex) {
-  return String(val ?? '').replace(regex, '');
-}
-
-function emailForLogin({ idType, identifier, username }) {
-  const type = idType === 'ruc' ? 'ruc' : 'dni';
-  const safeId = sanitize(identifier, /[^0-9a-zA-Z]/g);
-  const safeUser = sanitize(username, /[^0-9a-zA-Z._-]/g);
-  return `${type}_${safeId}_${safeUser}@sat.tecsup.local`.toLowerCase();
-}
-
 export default function LoginScreen({ navigation }) {
-  const [idType, setIdType] = useState('ruc');
-  const [identifier, setIdentifier] = useState('');
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [snack, setSnack] = useState({ visible: false, message: '' });
 
-  const idHint = useMemo(() => {
-    if (idType === 'tecsup') return 'Correo @tecsup.edu.pe';
-    return idType === 'ruc' ? 'RUC' : 'DNI';
-  }, [idType]);
-
   useEffect(() => {
     (async () => {
       try {
-        const savedId = await AsyncStorage.getItem(STORAGE.identifier);
-        const savedUser = await AsyncStorage.getItem(STORAGE.username);
-        const savedType = await AsyncStorage.getItem(STORAGE.idType);
-        if (savedId) setIdentifier(savedId);
-        if (savedUser) setUsername(savedUser);
-        if (savedType && ['ruc', 'dni', 'tecsup'].includes(savedType)) setIdType(savedType);
+        const savedEmail = await AsyncStorage.getItem(STORAGE.email);
+        if (savedEmail) setEmail(savedEmail);
       } catch (_) {}
     })();
   }, []);
 
   async function saveRemember() {
     if (!rememberMe) {
-      await AsyncStorage.multiRemove([STORAGE.identifier, STORAGE.username, STORAGE.idType]);
+      await AsyncStorage.removeItem(STORAGE.email);
       return;
     }
-    await AsyncStorage.setItem(STORAGE.identifier, identifier.trim());
-    await AsyncStorage.setItem(STORAGE.username, username.trim());
-    await AsyncStorage.setItem(STORAGE.idType, idType);
+    await AsyncStorage.setItem(STORAGE.email, email.trim().toLowerCase());
   }
 
   function validate() {
-    const id = identifier.trim();
-    if (!id) return 'Identificador obligatorio';
-    if (idType === 'tecsup') {
-      if (!id.endsWith('@tecsup.edu.pe')) return 'Debe ser correo institucional';
-    } else if (idType === 'ruc' && id.length !== 11) return 'RUC debe tener 11 dígitos';
-    else if (idType === 'dni' && id.length !== 8) return 'DNI debe tener 8 dígitos';
-
-    if (idType !== 'tecsup' && !username.trim()) return 'Usuario obligatorio';
+    const em = email.trim().toLowerCase();
+    if (!em) return 'Correo obligatorio';
+    if (!em.includes('@')) return 'Ingresa un correo valido';
     if (!password) return 'Contraseña obligatoria';
     return null;
   }
@@ -85,8 +54,7 @@ export default function LoginScreen({ navigation }) {
 
     setIsLoading(true);
     try {
-      const email = idType === 'tecsup' ? identifier.trim() : emailForLogin({ idType, identifier, username });
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      const { error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
       if (error) throw error;
       await saveRemember();
     } catch (e) {
@@ -109,42 +77,19 @@ export default function LoginScreen({ navigation }) {
             SAT Tecsup
           </Text>
           <Text variant="bodyMedium" style={{ opacity: 0.7, textAlign: 'center' }}>
-            Accede para registrar y gestionar reportes
+            Accede para registrar y gestionar formularios de accidentes
           </Text>
         </View>
 
         <Surface style={{ padding: 18, borderRadius: 20, gap: 12 }} elevation={2}>
-          <SegmentedButtons
-            value={idType}
-            onValueChange={(v) => {
-              setIdType(v);
-              if (v === 'tecsup') setUsername('');
-            }}
-            buttons={[
-              { value: 'ruc', label: 'RUC' },
-              { value: 'dni', label: 'DNI' },
-              { value: 'tecsup', label: 'TECSUP' },
-            ]}
-          />
-
           <TextInput
-            label={idHint}
-            value={identifier}
-            onChangeText={setIdentifier}
-            keyboardType={idType === 'tecsup' ? 'email-address' : 'number-pad'}
+            label="Correo"
+            value={email}
+            onChangeText={setEmail}
+            keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
           />
-
-          {idType !== 'tecsup' ? (
-            <TextInput
-              label="Usuario"
-              value={username}
-              onChangeText={setUsername}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-          ) : null}
 
           <TextInput
             label="Contraseña"
